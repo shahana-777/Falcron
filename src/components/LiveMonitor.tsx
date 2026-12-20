@@ -13,7 +13,9 @@ import {
 } from 'recharts';
 import {
   Thermometer,
-  Radio,
+  Users,
+  Lightbulb,
+  Siren,
   Cpu,
   AlertTriangle,
   CheckCircle,
@@ -21,8 +23,9 @@ import {
   Pause,
   PlusCircle,
   Shield,
-  ExternalLink,
   Search,
+  Power,
+  RotateCcw,
 } from 'lucide-react';
 import {
   Device,
@@ -31,6 +34,9 @@ import {
   subscribeAlerts,
   toggleSimulation,
   isSimulationActive,
+  toggleRoomLight,
+  resetPeopleCount,
+  clearThreatLight,
 } from '../services/api';
 import { PayloadModal } from './PayloadModal';
 
@@ -96,7 +102,11 @@ export const LiveMonitor: React.FC<LiveMonitorProps> = ({
       case 'temperature':
         return Thermometer;
       case 'ir':
-        return Radio;
+        return Users;
+      case 'light':
+        return Lightbulb;
+      case 'threat_light':
+        return Siren;
       case 'esp_node':
       default:
         return Cpu;
@@ -118,7 +128,7 @@ export const LiveMonitor: React.FC<LiveMonitorProps> = ({
             Live IoT Telemetry & Threat Feed
           </h2>
           <p className="text-sm sm:text-base text-[#57534E] mt-2 max-w-xl">
-            Real-time sensor streams from ESP8266 nodes and instant malicious payload classification.
+            IR people counter, room light switch, temperature monitor, and outside blinking threat beacon.
           </p>
         </div>
 
@@ -149,123 +159,246 @@ export const LiveMonitor: React.FC<LiveMonitorProps> = ({
         </div>
       </div>
 
-      {/* Grid of Device Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+      {/* Grid of 4 Focused Device Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-12">
         {devices.map((device) => {
           const Icon = getDeviceIcon(device.type);
           const isAlert = device.status === 'alert';
-          const strokeColor = isAlert ? '#E31B23' : device.type === 'ir' ? '#1E3A8A' : '#059669';
+          const isLightOn = device.type === 'light' && device.value === 1;
+          const isThreatBlinking =
+            device.type === 'threat_light' && (isAlert || device.value === 1);
+          const strokeColor = isAlert
+            ? '#E31B23'
+            : device.type === 'ir'
+            ? '#1E3A8A'
+            : device.type === 'light'
+            ? '#D97706'
+            : '#059669';
 
           return (
             <div
               key={device.id}
-              className={`flex flex-col p-6 rounded-xl bg-white border transition-all duration-300 relative overflow-hidden group shadow-xs ${
-                isAlert
-                  ? 'border-[#E31B23] ring-1 ring-[#E31B23]/40 shadow-lg shadow-[#E31B23]/15'
+              className={`flex flex-col justify-between p-5 rounded-xl bg-white border transition-all duration-300 relative overflow-hidden group shadow-xs ${
+                isThreatBlinking || isAlert
+                  ? 'border-[#E31B23] ring-2 ring-[#E31B23]/40 shadow-lg shadow-[#E31B23]/20'
+                  : isLightOn
+                  ? 'border-amber-400 ring-1 ring-amber-300/60 shadow-md shadow-amber-200/40'
                   : 'border-[#E5DFD5] hover:border-[#C4B9A9] hover:shadow-md'
               }`}
             >
-              {/* Header: Name + Status Pill */}
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
+              <div>
+                {/* Header: Name + Status Pill */}
+                <div className="flex items-start justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-lg flex items-center justify-center border shrink-0 transition-colors ${
+                        isThreatBlinking
+                          ? 'animate-threat-blink border-[#E31B23]'
+                          : isAlert
+                          ? 'bg-[#E31B23]/10 border-[#E31B23] text-[#E31B23]'
+                          : isLightOn
+                          ? 'bg-amber-100 border-amber-400 text-amber-600 shadow-sm shadow-amber-300/50'
+                          : 'bg-[#F5F2EB] border-[#E5DFD5] text-[#57534E] group-hover:text-[#18181B]'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#18181B] font-space truncate">
+                        {device.name}
+                      </h3>
+                      <p className="text-[11px] text-[#57534E] font-mono truncate">
+                        {device.location}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Status Pill */}
                   <div
-                    className={`w-10 h-10 rounded-lg flex items-center justify-center border transition-colors ${
-                      isAlert
-                        ? 'bg-[#E31B23]/10 border-[#E31B23] text-[#E31B23]'
-                        : 'bg-[#F5F2EB] border-[#E5DFD5] text-[#57534E] group-hover:text-[#18181B]'
+                    className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold tracking-wider uppercase shrink-0 transition-colors ${
+                      isThreatBlinking || isAlert
+                        ? 'bg-[#E31B23] text-white'
+                        : isLightOn
+                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     }`}
                   >
-                    <Icon className="w-5 h-5" />
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isThreatBlinking || isAlert
+                          ? 'bg-white animate-ping'
+                          : isLightOn
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                      }`}
+                    />
+                    <span>
+                      {device.type === 'threat_light'
+                        ? isThreatBlinking
+                          ? 'BLINKING'
+                          : 'ARMED'
+                        : device.type === 'light'
+                        ? isLightOn
+                          ? 'ON'
+                          : 'OFF'
+                        : device.status.toUpperCase()}
+                    </span>
                   </div>
-                  <div>
-                    <h3 className="text-base font-bold text-[#18181B] font-space">
-                      {device.name}
-                    </h3>
-                    <p className="text-xs text-[#57534E] font-mono truncate max-w-[160px]">
-                      {device.location}
+                </div>
+
+                {/* Main Reading */}
+                <div className="flex items-baseline justify-between mt-1 mb-3">
+                  <div className="flex items-baseline gap-2">
+                    <span
+                      className={`text-3xl font-extrabold font-mono tabular-nums tracking-tight ${
+                        isThreatBlinking
+                          ? 'text-[#E31B23]'
+                          : isLightOn
+                          ? 'text-amber-600'
+                          : 'text-[#18181B]'
+                      }`}
+                    >
+                      {device.type === 'light'
+                        ? isLightOn
+                          ? 'ON'
+                          : 'OFF'
+                        : device.type === 'threat_light'
+                        ? isThreatBlinking
+                          ? 'ALERT'
+                          : 'SAFE'
+                        : device.value}
+                    </span>
+                    <span className="text-xs font-mono text-[#57534E] font-medium">
+                      {device.type === 'ir'
+                        ? 'Entered'
+                        : device.type === 'light'
+                        ? 'Light'
+                        : device.type === 'threat_light'
+                        ? isThreatBlinking
+                          ? 'Threat Active'
+                          : 'Standby'
+                        : device.unit}
+                    </span>
+                  </div>
+
+                  {device.type === 'ir' && (
+                    <span
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                        device.beamTripped
+                          ? 'bg-blue-50 text-[#1E3A8A] border-blue-200'
+                          : 'bg-[#F5F2EB] text-[#57534E] border-[#E5DFD5]'
+                      }`}
+                    >
+                      {device.beamTripped ? 'BEAM TRIP' : 'GATE CLEAR'}
+                    </span>
+                  )}
+                </div>
+
+                {/* Device-specific Controls or Chart */}
+                {device.type === 'light' ? (
+                  <div className="my-3 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void toggleRoomLight()}
+                      className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
+                        isLightOn
+                          ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-md shadow-amber-500/25'
+                          : 'bg-[#18181B] hover:bg-[#27272A] text-white shadow-xs'
+                      }`}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      <span>{isLightOn ? 'Turn Light OFF' : 'Turn Light ON'}</span>
+                    </button>
+                    <p className="text-[11px] text-[#57534E] font-mono text-center">
+                      {isLightOn ? 'Hardware pin HIGH (Light ON)' : 'Hardware pin LOW (Light OFF)'}
                     </p>
                   </div>
-                </div>
-
-                {/* Status Pill */}
-                <div
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold tracking-wider uppercase transition-colors ${
-                    isAlert
-                      ? 'bg-[#E31B23]/15 text-[#E31B23] border border-[#E31B23]/30'
-                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  }`}
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isAlert ? 'bg-[#E31B23] animate-ping' : 'bg-emerald-500'
-                    }`}
-                  />
-                  <span>{device.status.toUpperCase()}</span>
-                </div>
-              </div>
-
-              {/* Value & Reading */}
-              <div className="flex items-baseline justify-between mt-2 mb-4">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-extrabold font-mono text-[#18181B] tabular-nums tracking-tight">
-                    {device.type === 'ir'
-                      ? device.value === 1
-                        ? 'TRIP'
-                        : 'CLEAR'
-                      : device.value}
-                  </span>
-                  <span className="text-sm font-mono text-[#57534E] font-medium">
-                    {device.type === 'ir' ? 'STATE' : device.unit}
-                  </span>
-                </div>
-
-                <div className="text-right text-[11px] font-mono text-[#78716C]">
-                  <span>IP: {device.ip}</span>
-                </div>
-              </div>
-
-              {/* Sparkline Chart */}
-              <div className="h-20 w-full mb-4 -mx-1">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={device.history} margin={{ top: 5, right: 0, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id={`grad-${device.id}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={strokeColor} stopOpacity={0.3} />
-                        <stop offset="95%" stopColor={strokeColor} stopOpacity={0.0} />
-                      </linearGradient>
-                    </defs>
-                    <YAxis hide domain={['auto', 'auto']} />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          return (
-                            <div className="p-1.5 bg-white border border-[#E5DFD5] shadow-xs rounded text-[10px] font-mono text-[#18181B]">
-                              <span className="text-[#57534E]">{payload[0].payload.time}: </span>
-                              <span className="font-bold text-[#E31B23]">
-                                {payload[0].value} {device.unit}
-                              </span>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="value"
-                      stroke={strokeColor}
-                      strokeWidth={2}
-                      fillOpacity={1}
-                      fill={`url(#grad-${device.id})`}
-                      isAnimationActive={false}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                ) : device.type === 'threat_light' ? (
+                  <div className="my-3 flex flex-col gap-2">
+                    <div
+                      className={`w-full py-2.5 px-3 rounded-lg border text-center text-xs font-mono font-bold transition-all ${
+                        isThreatBlinking
+                          ? 'animate-threat-blink border-[#E31B23]'
+                          : 'bg-[#FAF7F2] border-[#E5DFD5] text-[#57534E]'
+                      }`}
+                    >
+                      {isThreatBlinking
+                        ? 'OUTSIDE LED BLINKING!'
+                        : 'Blinks on Malicious Payload'}
+                    </div>
+                    {isThreatBlinking ? (
+                      <button
+                        type="button"
+                        onClick={() => void clearThreatLight()}
+                        className="w-full py-1.5 px-3 rounded-lg text-[11px] font-semibold bg-white border border-[#E31B23]/40 text-[#E31B23] hover:bg-red-50 transition-colors cursor-pointer"
+                      >
+                        Stop Blink / Clear Alert
+                      </button>
+                    ) : (
+                      <p className="text-[11px] text-[#78716C] font-mono text-center">
+                        Auto-triggers on threat detection
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mb-3">
+                    <div className="h-16 w-full -mx-1">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart
+                          data={device.history}
+                          margin={{ top: 5, right: 0, left: 0, bottom: 0 }}
+                        >
+                          <defs>
+                            <linearGradient id={`grad-${device.id}`} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={strokeColor} stopOpacity={0.3} />
+                              <stop offset="95%" stopColor={strokeColor} stopOpacity={0.0} />
+                            </linearGradient>
+                          </defs>
+                          <YAxis hide domain={['auto', 'auto']} />
+                          <Tooltip
+                            content={({ active, payload }) => {
+                              if (active && payload && payload.length) {
+                                return (
+                                  <div className="p-1.5 bg-white border border-[#E5DFD5] shadow-xs rounded text-[10px] font-mono text-[#18181B]">
+                                    <span className="text-[#57534E]">{payload[0].payload.time}: </span>
+                                    <span className="font-bold text-[#E31B23]">
+                                      {payload[0].value} {device.unit}
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="value"
+                            stroke={strokeColor}
+                            strokeWidth={2}
+                            fillOpacity={1}
+                            fill={`url(#grad-${device.id})`}
+                            isAnimationActive={false}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    {device.type === 'ir' && (
+                      <button
+                        type="button"
+                        onClick={() => void resetPeopleCount()}
+                        className="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-[11px] font-medium bg-[#F5F2EB] hover:bg-[#ECE7DC] border border-[#E5DFD5] text-[#18181B] transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset People Count</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Hardware Spec Strip */}
-              <div className="pt-3 border-t border-[#E5DFD5] flex items-center justify-between text-[11px] font-mono text-[#78716C]">
-                <span>Topic: {device.mqttTopic.split('/').pop()}</span>
+              <div className="pt-2.5 border-t border-[#E5DFD5] flex items-center justify-between text-[11px] font-mono text-[#78716C]">
+                <span className="truncate max-w-[130px]">{device.lastSeen}</span>
                 <span>{device.firmware}</span>
               </div>
             </div>

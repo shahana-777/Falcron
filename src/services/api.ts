@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * FALCRON IoT Security - API & Real-time Integration Service
- * Configured for Python backend (FastAPI/Flask) via HTTP & WebSockets,
+ * Configured for Supabase Postgres/Realtime + Python backend (FastAPI) via HTTP & WebSockets,
  * with comprehensive high-fidelity simulation fallbacks.
  */
+
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 export interface DeviceReading {
   time: string;
@@ -15,10 +17,11 @@ export interface DeviceReading {
 export interface Device {
   id: string;
   name: string;
-  type: 'temperature' | 'ir' | 'esp_node';
+  type: 'temperature' | 'ir' | 'light' | 'threat_light' | 'esp_node';
   location: string;
   value: number;
   unit: string;
+  beamTripped?: boolean;
   status: 'normal' | 'alert' | 'offline';
   history: DeviceReading[];
   lastSeen: string;
@@ -47,78 +50,88 @@ export interface ThreatAlert {
 // Configurable endpoints (override with environment variables if deployed)
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 export const WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:8000/ws/live';
+export const FIREBASE_RTDB_URL =
+  import.meta.env.VITE_FIREBASE_URL ||
+  'https://falcron-a761f-default-rtdb.asia-southeast1.firebasedatabase.app';
 
-// Initial devices baseline
+// Initial 4 focused dashboard devices
 const INITIAL_DEVICES: Device[] = [
   {
-    id: 'dev-temp-01',
-    name: 'Thermal Sensor #1',
-    type: 'temperature',
-    location: 'Server Rack 04 (Cold Aisle)',
-    value: 23.4,
-    unit: '°C',
-    status: 'normal',
-    history: [
-      { time: '10:00', value: 22.8 },
-      { time: '10:05', value: 23.1 },
-      { time: '10:10', value: 23.0 },
-      { time: '10:15', value: 23.4 },
-      { time: '10:20', value: 23.2 },
-      { time: '10:25', value: 23.5 },
-      { time: '10:30', value: 23.4 },
-    ],
-    lastSeen: 'Just now',
-    ip: '192.168.10.42',
-    firmware: 'DS18B20-v2.1',
-    mqttTopic: 'sensors/datacenter/rack4/temp',
-    voltage: 3.3,
-  },
-  {
     id: 'dev-ir-02',
-    name: 'IR Perimeter Sentinel',
+    name: 'IR People Counter',
     type: 'ir',
-    location: 'Perimeter Barrier B - Gateway',
+    location: 'Entry Gate - IR Sensor',
     value: 0,
-    unit: 'Beam',
+    unit: 'People',
+    beamTripped: false,
     status: 'normal',
     history: [
       { time: '10:00', value: 0 },
       { time: '10:05', value: 0 },
-      { time: '10:10', value: 1 },
+      { time: '10:10', value: 0 },
       { time: '10:15', value: 0 },
-      { time: '10:20', value: 0 },
-      { time: '10:25', value: 0 },
-      { time: '10:30', value: 0 },
     ],
-    lastSeen: 'Just now',
-    ip: '192.168.10.87',
-    firmware: 'PIR-IR-TRIP-v1.4',
-    mqttTopic: 'sensors/perimeter/barrier_b/ir',
+    lastSeen: 'Waiting for IR...',
+    ip: 'Firebase RTDB',
+    firmware: 'IR-COUNTER-v2.0',
+    mqttTopic: 'firebase/sensor/peopleCount',
     voltage: 5.0,
   },
   {
-    id: 'dev-esp-03',
-    name: 'ESP8266 Core Node',
-    type: 'esp_node',
-    location: 'Field Gateway Array #01',
-    value: 99.2,
-    unit: '% Link',
+    id: 'dev-light-01',
+    name: 'Interior Light',
+    type: 'light',
+    location: 'Main Room - Button Control',
+    value: 0,
+    unit: 'State',
     status: 'normal',
     history: [
-      { time: '10:00', value: 98.4 },
-      { time: '10:05', value: 99.0 },
-      { time: '10:10', value: 97.9 },
-      { time: '10:15', value: 99.1 },
-      { time: '10:20', value: 98.8 },
-      { time: '10:25', value: 99.3 },
-      { time: '10:30', value: 99.2 },
+      { time: '10:00', value: 0 },
+      { time: '10:15', value: 0 },
     ],
-    lastSeen: 'Just now',
-    ip: '192.168.10.15',
-    firmware: 'ESP-FALCRON-OTA-3.8',
-    mqttTopic: 'gateways/core01/telemetry',
-    rssi: -58,
-    uptime: '14d 06h 19m',
+    lastSeen: 'Ready',
+    ip: 'Firebase RTDB',
+    firmware: 'RELAY-LED-v1.0',
+    mqttTopic: 'firebase/control/light',
+    voltage: 3.3,
+  },
+  {
+    id: 'dev-temp-01',
+    name: 'Temperature Sensor',
+    type: 'temperature',
+    location: 'Room Environment - DHT11',
+    value: 24.0,
+    unit: '°C',
+    status: 'normal',
+    history: [
+      { time: '10:00', value: 23.6 },
+      { time: '10:05', value: 23.8 },
+      { time: '10:10', value: 24.1 },
+      { time: '10:15', value: 24.0 },
+    ],
+    lastSeen: 'Waiting for sensor...',
+    ip: 'Firebase RTDB',
+    firmware: 'DHT11-ESP-v2.0',
+    mqttTopic: 'firebase/sensor/temperature',
+    voltage: 3.3,
+  },
+  {
+    id: 'dev-threat-light',
+    name: 'Outside Threat Light',
+    type: 'threat_light',
+    location: 'Exterior Perimeter - Blink LED',
+    value: 0,
+    unit: 'Beacon',
+    status: 'normal',
+    history: [
+      { time: '10:00', value: 0 },
+      { time: '10:15', value: 0 },
+    ],
+    lastSeen: 'Armed',
+    ip: 'Firebase RTDB',
+    firmware: 'ALERT-BEACON-v1.0',
+    mqttTopic: 'firebase/securityAlert/blink',
+    voltage: 3.3,
   },
 ];
 
@@ -127,8 +140,8 @@ const INITIAL_ALERTS: ThreatAlert[] = [
   {
     id: 'alert-1094',
     timestamp: '10:29:44',
-    deviceId: 'dev-esp-03',
-    deviceName: 'ESP8266 Core Node',
+    deviceId: 'dev-threat-light',
+    deviceName: 'Outside Threat Light',
     verdict: 'Malicious',
     severity: 'critical',
     reason: 'Malformed MQTT CONNECT frame with shellcode NOP sled',
@@ -140,11 +153,11 @@ const INITIAL_ALERTS: ThreatAlert[] = [
     id: 'alert-1093',
     timestamp: '10:28:12',
     deviceId: 'dev-temp-01',
-    deviceName: 'Thermal Sensor #1',
+    deviceName: 'Temperature Sensor',
     verdict: 'Clean',
     severity: 'low',
     reason: 'Nominal telemetry packet accepted. CRC32 valid',
-    payloadSnippet: '{"temp": 23.41, "vcc": 3.30, "seq": 49102}',
+    payloadSnippet: '{"temp": 24.1, "vcc": 3.30, "seq": 49102}',
     hash: '0x3a9f018e4726b219c088fe65d3a1290bbfa76c381e490518ab449210ecba9811',
     anomalyScore: 0.02,
   },
@@ -152,7 +165,7 @@ const INITIAL_ALERTS: ThreatAlert[] = [
     id: 'alert-1092',
     timestamp: '10:26:05',
     deviceId: 'dev-ir-02',
-    deviceName: 'IR Perimeter Sentinel',
+    deviceName: 'IR People Counter',
     verdict: 'Malicious',
     severity: 'high',
     reason: 'IR sensor blind attempt: sustained high impedance override',
@@ -163,26 +176,14 @@ const INITIAL_ALERTS: ThreatAlert[] = [
   {
     id: 'alert-1091',
     timestamp: '10:24:50',
-    deviceId: 'dev-esp-03',
-    deviceName: 'ESP8266 Core Node',
+    deviceId: 'dev-light-01',
+    deviceName: 'Interior Light',
     verdict: 'Clean',
     severity: 'low',
-    reason: 'Heartbeat ping ACK (18ms latency)',
-    payloadSnippet: '{"cmd":"PING", "uptime": 1232779}',
+    reason: 'Authorized light state sync packet verified',
+    payloadSnippet: '{"control":"light", "state": false}',
     hash: '0x1e88ba920f3a4789c6291a88b30f488219ae035789bc44109fae2837bc901a88',
     anomalyScore: 0.01,
-  },
-  {
-    id: 'alert-1090',
-    timestamp: '10:21:18',
-    deviceId: 'dev-temp-01',
-    deviceName: 'Thermal Sensor #1',
-    verdict: 'Clean',
-    severity: 'low',
-    reason: 'Periodic calibration reading matches baseline',
-    payloadSnippet: '{"temp": 23.25, "cal_offset": 0.00}',
-    hash: '0x7e29bb641198ae4039fc76a2109855b7190ca382efaa872019b88cf1a20993ef',
-    anomalyScore: 0.04,
   },
 ];
 
@@ -192,7 +193,14 @@ let currentAlerts = [...INITIAL_ALERTS];
 const deviceSubscribers: Set<(devices: Device[]) => void> = new Set();
 const alertSubscribers: Set<(alerts: ThreatAlert[]) => void> = new Set();
 let simulationInterval: ReturnType<typeof setInterval> | null = null;
+let firebaseFallbackInterval: ReturnType<typeof setInterval> | null = null;
 let isSimulationRunning = true;
+let lastHardwareSyncAt = 0;
+let threatResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+function isHardwareLive(): boolean {
+  return Date.now() - lastHardwareSyncAt < 10000;
+}
 
 /**
  * Fetch current devices list
@@ -211,10 +219,68 @@ export async function getDevices(): Promise<Device[]> {
   return [...currentDevices];
 }
 
+function mapSupabaseRowToAlert(row: Record<string, unknown>): ThreatAlert {
+  return {
+    id: String(row.id),
+    timestamp: String(row.timestamp ?? ''),
+    deviceId: String(row.device_id ?? 'dev-esp-03'),
+    deviceName: String(row.device_name ?? 'ESP8266 Core Node'),
+    verdict: row.verdict === 'Malicious' ? 'Malicious' : 'Clean',
+    severity: (['low', 'medium', 'high', 'critical'].includes(String(row.severity))
+      ? String(row.severity)
+      : 'low') as ThreatAlert['severity'],
+    reason: String(row.reason ?? ''),
+    payloadSnippet: String(row.payload_snippet ?? ''),
+    hash: String(row.hash ?? ''),
+    anomalyScore: typeof row.anomaly_score === 'number' ? row.anomaly_score : undefined,
+  };
+}
+
+let supabaseRealtimeStarted = false;
+
+function ensureSupabaseRealtime() {
+  if (!isSupabaseConfigured || !supabase || supabaseRealtimeStarted) return;
+  supabaseRealtimeStarted = true;
+
+  // Hydrate initial persisted alerts from Supabase Postgres
+  void getAlerts().then(() => notifyAlerts());
+
+  supabase
+    .channel('falcron-threat-alerts')
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'threat_alerts' },
+      (payload) => {
+        if (!payload.new) return;
+        const incoming = mapSupabaseRowToAlert(payload.new as Record<string, unknown>);
+        if (!currentAlerts.some((a) => a.id === incoming.id)) {
+          currentAlerts = [incoming, ...currentAlerts.slice(0, 49)];
+          notifyAlerts();
+        }
+      }
+    )
+    .subscribe();
+}
+
 /**
  * Fetch current alerts stream
  */
 export async function getAlerts(): Promise<ThreatAlert[]> {
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('threat_alerts')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (!error && data && data.length > 0) {
+        currentAlerts = data.map((r) => mapSupabaseRowToAlert(r as Record<string, unknown>));
+        return [...currentAlerts];
+      }
+    } catch {
+      // Fallback to FastAPI or local simulation
+    }
+  }
   try {
     const res = await fetch(`${API_URL}/api/alerts`, { credentials: 'omit' });
     if (res.ok) {
@@ -228,6 +294,177 @@ export async function getAlerts(): Promise<ThreatAlert[]> {
   return [...currentAlerts];
 }
 
+async function putFirebaseJson(path: string, data: unknown): Promise<void> {
+  try {
+    await fetch(`${FIREBASE_RTDB_URL}${path}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  } catch {
+    // Ignore network error when offline
+  }
+}
+
+async function syncFirebaseThreatAlert(active: boolean): Promise<void> {
+  await Promise.all([
+    putFirebaseJson('/securityAlert.json', {
+      alert: active,
+      attackDetected: active,
+      blink: active,
+      redLed: active,
+      led: active ? 1 : 0,
+    }),
+    putFirebaseJson('/redLed.json', active ? 1 : 0),
+  ]);
+}
+
+function triggerThreatLightUI(targetDeviceId?: string, durationMs = 15000) {
+  const nowStr = new Date().toTimeString().split(' ')[0];
+  currentDevices = currentDevices.map((d) => {
+    if (d.id === 'dev-threat-light') {
+      return {
+        ...d,
+        status: 'alert',
+        value: 1,
+        lastSeen: `THREAT @ ${nowStr}`,
+        history: [...d.history.slice(-19), { time: nowStr.slice(0, 5), value: 1 }],
+      };
+    }
+    if (targetDeviceId && d.id === targetDeviceId) {
+      return { ...d, status: 'alert' };
+    }
+    return d;
+  });
+  notifyDevices();
+
+  if (threatResetTimer) {
+    clearTimeout(threatResetTimer);
+  }
+  threatResetTimer = setTimeout(() => {
+    currentDevices = currentDevices.map((d) => {
+      if (d.id === 'dev-threat-light') {
+        return {
+          ...d,
+          status: 'normal',
+          value: 0,
+          lastSeen: 'Armed',
+          history: [...d.history.slice(-19), { time: new Date().toTimeString().slice(0, 5), value: 0 }],
+        };
+      }
+      if (d.status === 'alert') {
+        return { ...d, status: 'normal' };
+      }
+      return d;
+    });
+    notifyDevices();
+    void syncFirebaseThreatAlert(false);
+  }, durationMs);
+}
+
+/**
+ * Toggle or set the interior light ON/OFF (updates UI, Python server, and Firebase RTDB)
+ */
+export async function toggleRoomLight(nextOn?: boolean): Promise<boolean> {
+  const lightDev = currentDevices.find((d) => d.id === 'dev-light-01');
+  const currentOn = Boolean(lightDev && lightDev.value === 1);
+  const targetOn = typeof nextOn === 'boolean' ? nextOn : !currentOn;
+  const nowStr = new Date().toTimeString().split(' ')[0];
+
+  currentDevices = currentDevices.map((d) =>
+    d.id === 'dev-light-01'
+      ? {
+          ...d,
+          value: targetOn ? 1 : 0,
+          lastSeen: `Manual @ ${nowStr}`,
+          history: [...d.history.slice(-19), { time: nowStr.slice(0, 5), value: targetOn ? 1 : 0 }],
+        }
+      : d
+  );
+  notifyDevices();
+
+  let syncedViaBackend = false;
+  try {
+    const res = await fetch(`${API_URL}/api/light`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ on: targetOn }),
+    });
+    syncedViaBackend = res.ok;
+  } catch {
+    // Backend offline
+  }
+
+  if (!syncedViaBackend) {
+    await putFirebaseJson('/control/light.json', targetOn);
+  }
+  return targetOn;
+}
+
+/**
+ * Reset IR people entered counter back to 0
+ */
+export async function resetPeopleCount(): Promise<void> {
+  const nowStr = new Date().toTimeString().split(' ')[0];
+  currentDevices = currentDevices.map((d) =>
+    d.id === 'dev-ir-02'
+      ? {
+          ...d,
+          value: 0,
+          beamTripped: false,
+          lastSeen: `Reset @ ${nowStr}`,
+          history: [...d.history.slice(-19), { time: nowStr.slice(0, 5), value: 0 }],
+        }
+      : d
+  );
+  notifyDevices();
+
+  let syncedViaBackend = false;
+  try {
+    const res = await fetch(`${API_URL}/api/ir/reset`, { method: 'POST' });
+    syncedViaBackend = res.ok;
+  } catch {
+    // Backend offline
+  }
+
+  if (!syncedViaBackend) {
+    await putFirebaseJson('/sensor/peopleCount.json', 0);
+  }
+}
+
+/**
+ * Manually stop blinking the outside threat light
+ */
+export async function clearThreatLight(): Promise<void> {
+  if (threatResetTimer) {
+    clearTimeout(threatResetTimer);
+    threatResetTimer = null;
+  }
+  const nowStr = new Date().toTimeString().split(' ')[0];
+  currentDevices = currentDevices.map((d) => {
+    if (d.id === 'dev-threat-light') {
+      return { ...d, status: 'normal', value: 0, lastSeen: `Cleared @ ${nowStr}` };
+    }
+    if (d.status === 'alert') {
+      return { ...d, status: 'normal' };
+    }
+    return d;
+  });
+  notifyDevices();
+
+  let syncedViaBackend = false;
+  try {
+    const res = await fetch(`${API_URL}/api/threat-light/clear`, { method: 'POST' });
+    syncedViaBackend = res.ok;
+  } catch {
+    // Backend offline
+  }
+
+  if (!syncedViaBackend) {
+    await syncFirebaseThreatAlert(false);
+  }
+}
+
 /**
  * Inject a custom payload to test the Python AI detection pipeline
  */
@@ -237,11 +474,52 @@ export async function injectCustomPayload(
   isMalicious: boolean,
   customReason?: string
 ): Promise<ThreatAlert> {
-  const device = currentDevices.find(d => d.id === deviceId) || currentDevices[0];
+  const device = currentDevices.find((d) => d.id === deviceId) || currentDevices[0];
   const now = new Date();
   const timeStr = now.toTimeString().split(' ')[0];
 
-  // Generate pseudo SHA256 hex string
+  // Try real Python backend first so full DPI + WebSocket + Firebase pipeline runs
+  try {
+    const res = await fetch(`${API_URL}/attack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        payload: payloadText,
+        target_device: device.id,
+        force_malicious: isMalicious,
+        custom_reason: customReason,
+      }),
+    });
+    if (res.ok || res.status === 403) {
+      const data = await res.json();
+      const detectedMalicious = data.verdict === 'Malicious' || res.status === 403;
+      const backendAlert: ThreatAlert = {
+        id: `alert-${Date.now()}`,
+        timestamp: timeStr,
+        deviceId: device.id,
+        deviceName: device.name,
+        verdict: detectedMalicious ? 'Malicious' : 'Clean',
+        severity: detectedMalicious ? 'critical' : 'low',
+        reason: data.reason || customReason || 'Inspected by FALCRON AI',
+        payloadSnippet: payloadText.slice(0, 120),
+        hash: data.hash || '0x0000',
+        anomalyScore: data.anomalyScore,
+      };
+      if (detectedMalicious) {
+        triggerThreatLightUI(device.id, 15000);
+      }
+      // WebSocket normally delivers new_alert; add locally only if WS is closed
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        currentAlerts = [backendAlert, ...currentAlerts.slice(0, 49)];
+        notifyAlerts();
+      }
+      return backendAlert;
+    }
+  } catch {
+    // Backend offline — run local fallback + direct Firebase alert sync
+  }
+
+  // Fallback when Python server is offline
   const hashChars = '0123456789abcdef';
   let generatedHash = '0x';
   for (let i = 0; i < 64; i++) {
@@ -255,40 +533,40 @@ export async function injectCustomPayload(
     deviceName: device.name,
     verdict: isMalicious ? 'Malicious' : 'Clean',
     severity: isMalicious ? 'critical' : 'low',
-    reason: customReason || (isMalicious 
-      ? 'Anomalous instruction payload: attempted heap overwrite via MQTT publish'
-      : 'User verified packet: conforms to IEEE 802.15.4 spec'),
+    reason:
+      customReason ||
+      (isMalicious
+        ? 'Anomalous instruction payload: attempted heap overwrite via MQTT publish'
+        : 'User verified packet: conforms to IEEE 802.15.4 spec'),
     payloadSnippet: payloadText,
     hash: generatedHash,
     anomalyScore: isMalicious ? 0.99 : 0.03,
   };
 
-  // Update device status if malicious
   if (isMalicious) {
-    currentDevices = currentDevices.map(d => {
-      if (d.id === device.id) {
-        return {
-          ...d,
-          status: 'alert',
-          value: d.type === 'temperature' ? d.value + 8.5 : d.value,
-        };
-      }
-      return d;
-    });
+    triggerThreatLightUI(device.id, 15000);
+    void syncFirebaseThreatAlert(true);
   }
 
   // Prepend to alerts
   currentAlerts = [newAlert, ...currentAlerts.slice(0, 49)];
 
   notifyAlerts();
-  notifyDevices();
 
-  // If set to alert, restore to normal after 15 seconds
-  if (isMalicious) {
-    setTimeout(() => {
-      currentDevices = currentDevices.map(d => (d.id === device.id ? { ...d, status: 'normal' } : d));
-      notifyDevices();
-    }, 15000);
+  // Persist alert to Supabase Postgres if configured
+  if (isSupabaseConfigured && supabase) {
+    void supabase.from('threat_alerts').insert({
+      id: newAlert.id,
+      timestamp: newAlert.timestamp,
+      device_id: newAlert.deviceId,
+      device_name: newAlert.deviceName,
+      verdict: newAlert.verdict,
+      severity: newAlert.severity,
+      reason: newAlert.reason,
+      payload_snippet: newAlert.payloadSnippet,
+      hash: newAlert.hash,
+      anomaly_score: newAlert.anomalyScore ?? 0,
+    });
   }
 
   return newAlert;
@@ -301,6 +579,7 @@ export function subscribeDevices(callback: (devices: Device[]) => void): () => v
   deviceSubscribers.add(callback);
   callback([...currentDevices]);
   ensureSimulationRunning();
+  ensureDirectFirebasePoll();
   return () => {
     deviceSubscribers.delete(callback);
   };
@@ -313,6 +592,7 @@ export function subscribeAlerts(callback: (alerts: ThreatAlert[]) => void): () =
   alertSubscribers.add(callback);
   callback([...currentAlerts]);
   ensureSimulationRunning();
+  ensureSupabaseRealtime();
   return () => {
     alertSubscribers.delete(callback);
   };
@@ -320,12 +600,99 @@ export function subscribeAlerts(callback: (alerts: ThreatAlert[]) => void): () =
 
 function notifyDevices() {
   const snapshot = [...currentDevices];
-  deviceSubscribers.forEach(cb => cb(snapshot));
+  deviceSubscribers.forEach((cb) => cb(snapshot));
 }
 
 function notifyAlerts() {
   const snapshot = [...currentAlerts];
-  alertSubscribers.forEach(cb => cb(snapshot));
+  alertSubscribers.forEach((cb) => cb(snapshot));
+}
+
+function ensureDirectFirebasePoll() {
+  if (firebaseFallbackInterval) return;
+
+  const pollOnce = async () => {
+    // When WebSocket is connected, server.py already pushes firebase_update every 2s
+    if (ws && ws.readyState === WebSocket.OPEN) return;
+
+    try {
+      const res = await fetch(`${FIREBASE_RTDB_URL}/.json`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data !== 'object') return;
+
+      const sensor = (data.sensor || {}) as Record<string, unknown>;
+      const control = (data.control || {}) as Record<string, unknown>;
+      const sec = (data.securityAlert || {}) as Record<string, unknown>;
+      const now = new Date();
+      const timeShort = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+      const fullTime = now.toTimeString().split(' ')[0];
+
+      let updatedAny = false;
+      currentDevices = currentDevices.map((d) => {
+        if (d.id === 'dev-temp-01' && typeof sensor.temperature === 'number') {
+          updatedAny = true;
+          const val = Number(sensor.temperature.toFixed(1));
+          return {
+            ...d,
+            value: val,
+            status: 'normal',
+            lastSeen: `Live @ ${fullTime}`,
+            history: [...d.history.slice(-19), { time: timeShort, value: val }],
+          };
+        }
+        if (d.id === 'dev-ir-02') {
+          const rawCount =
+            typeof sensor.peopleCount === 'number'
+              ? sensor.peopleCount
+              : typeof sensor.irCount === 'number'
+              ? sensor.irCount
+              : null;
+          if (rawCount !== null || typeof sensor.irTripped === 'boolean') {
+            updatedAny = true;
+            const countVal = rawCount !== null ? Math.round(rawCount) : d.value;
+            return {
+              ...d,
+              value: countVal,
+              beamTripped: typeof sensor.irTripped === 'boolean' ? sensor.irTripped : d.beamTripped,
+              lastSeen: `Live @ ${fullTime}`,
+              history: [...d.history.slice(-19), { time: timeShort, value: countVal }],
+            };
+          }
+        }
+        if (d.id === 'dev-light-01' && typeof control.light === 'boolean') {
+          updatedAny = true;
+          return {
+            ...d,
+            value: control.light ? 1 : 0,
+            lastSeen: `Synced @ ${fullTime}`,
+          };
+        }
+        if (d.id === 'dev-threat-light' && (typeof sec.alert === 'boolean' || typeof sec.blink === 'boolean')) {
+          const active = Boolean(sec.alert || sec.blink);
+          return {
+            ...d,
+            value: active ? 1 : 0,
+            status: active ? 'alert' : 'normal',
+            lastSeen: active ? 'THREAT BLINKING' : `Armed @ ${fullTime}`,
+          };
+        }
+        return d;
+      });
+
+      if (updatedAny) {
+        lastHardwareSyncAt = Date.now();
+        notifyDevices();
+      }
+    } catch {
+      // Ignore direct Firebase poll failure
+    }
+  };
+
+  void pollOnce();
+  firebaseFallbackInterval = setInterval(() => {
+    void pollOnce();
+  }, 2500);
 }
 
 // ─────────────────────────────────────────────
@@ -351,7 +718,6 @@ function connectWebSocket() {
         const data = JSON.parse(event.data);
 
         if (data.type === 'new_alert' && data.alert) {
-          // Real alert from Python server (Labeeba's attack!)
           const alert: ThreatAlert = {
             id: data.alert.id,
             timestamp: data.alert.timestamp,
@@ -364,87 +730,77 @@ function connectWebSocket() {
             hash: data.alert.hash,
             anomalyScore: data.alert.anomalyScore,
           };
-          currentAlerts = [alert, ...currentAlerts.slice(0, 49)];
-          notifyAlerts();
+          if (!currentAlerts.some((a) => a.id === alert.id)) {
+            currentAlerts = [alert, ...currentAlerts.slice(0, 49)];
+            notifyAlerts();
+          }
 
-          // If malicious, also update the device status to 'alert'
+          // If malicious, trigger the blinking outside threat light + device alert
           if (data.blocked) {
-            currentDevices = currentDevices.map(d =>
-              d.id === alert.deviceId ? { ...d, status: 'alert' } : d
-            );
-            notifyDevices();
-
-            // Reset after 12 seconds
-            setTimeout(() => {
-              currentDevices = currentDevices.map(d =>
-                d.id === alert.deviceId ? { ...d, status: 'normal' } : d
-              );
-              notifyDevices();
-            }, 12000);
+            triggerThreatLightUI(alert.deviceId, 15000);
           }
         }
 
         if (data.type === 'devices_update' && data.devices) {
-          // Server pushed device state update
-          currentDevices = currentDevices.map(cd => {
+          currentDevices = currentDevices.map((cd) => {
             const serverDev = data.devices.find((sd: Device) => sd.id === cd.id);
-            return serverDev ? { ...cd, status: serverDev.status } : cd;
+            if (!serverDev) return cd;
+            return {
+              ...cd,
+              value: serverDev.value ?? cd.value,
+              status: serverDev.status ?? cd.status,
+              beamTripped: serverDev.beamTripped ?? cd.beamTripped,
+              lastSeen: serverDev.lastSeen ?? cd.lastSeen,
+              history:
+                serverDev.history && serverDev.history.length > 0 ? serverDev.history : cd.history,
+            };
           });
           notifyDevices();
         }
 
         if (data.type === 'firebase_update' && data.devices) {
-          // Real Firebase sensor data from Rameeza's hardware!
-          currentDevices = currentDevices.map(cd => {
+          lastHardwareSyncAt = Date.now();
+          currentDevices = currentDevices.map((cd) => {
             const serverDev = data.devices.find((sd: Device) => sd.id === cd.id);
             if (serverDev) {
               return {
                 ...cd,
-                value: serverDev.value,
-                status: serverDev.status,
+                value: serverDev.value ?? cd.value,
+                status: serverDev.status ?? cd.status,
+                beamTripped: serverDev.beamTripped ?? cd.beamTripped,
                 lastSeen: serverDev.lastSeen || cd.lastSeen,
-                history: serverDev.history && serverDev.history.length > 0
-                  ? serverDev.history
-                  : cd.history,
+                history:
+                  serverDev.history && serverDev.history.length > 0
+                    ? serverDev.history
+                    : cd.history,
               };
             }
             return cd;
           });
           notifyDevices();
-          console.log('[FALCRON] Firebase live data received:', data.firebase);
         }
 
         if (data.type === 'init') {
-          // Initial state from server on connect — includes Firebase device data
           if (data.devices && data.devices.length > 0) {
-            currentDevices = currentDevices.map(cd => {
+            currentDevices = currentDevices.map((cd) => {
               const serverDev = data.devices.find((sd: Device) => sd.id === cd.id);
               if (serverDev) {
                 return {
                   ...cd,
                   value: serverDev.value ?? cd.value,
                   status: serverDev.status ?? cd.status,
+                  beamTripped: serverDev.beamTripped ?? cd.beamTripped,
                   lastSeen: serverDev.lastSeen ?? cd.lastSeen,
-                  history: serverDev.history && serverDev.history.length > 0
-                    ? serverDev.history
-                    : cd.history,
+                  history:
+                    serverDev.history && serverDev.history.length > 0
+                      ? serverDev.history
+                      : cd.history,
                   name: serverDev.name ?? cd.name,
                   location: serverDev.location ?? cd.location,
                 };
               }
               return cd;
             });
-            // Also add any new devices from server that don't exist locally
-            const localIds = new Set(currentDevices.map(d => d.id));
-            const newDevices = data.devices
-              .filter((sd: Device) => !localIds.has(sd.id))
-              .map((sd: Device) => ({
-                ...sd,
-                history: sd.history && sd.history.length > 0 ? sd.history : [{ time: '00:00', value: sd.value }],
-              }));
-            if (newDevices.length > 0) {
-              currentDevices = [...newDevices, ...currentDevices];
-            }
             notifyDevices();
           }
           if (data.alerts && data.alerts.length > 0) {
@@ -460,9 +816,8 @@ function connectWebSocket() {
               hash: a.hash,
               anomalyScore: a.anomalyScore,
             }));
-            // Merge server alerts (they come first) with existing
-            const existingIds = new Set(currentAlerts.map(a => a.id));
-            const newFromServer = serverAlerts.filter(a => !existingIds.has(a.id));
+            const existingIds = new Set(currentAlerts.map((a) => a.id));
+            const newFromServer = serverAlerts.filter((a) => !existingIds.has(a.id));
             currentAlerts = [...newFromServer, ...currentAlerts].slice(0, 50);
             notifyAlerts();
           }
@@ -479,11 +834,9 @@ function connectWebSocket() {
     };
 
     ws.onerror = () => {
-      // Will trigger onclose, which handles reconnect
       ws?.close();
     };
   } catch {
-    // Backend not available, retry later
     wsReconnectTimer = setTimeout(connectWebSocket, 5000);
   }
 }
@@ -509,97 +862,48 @@ export function isSimulationActive(): boolean {
 }
 
 /**
- * Periodic realistic IoT sensor drift + occasional AI detections
+ * Gentle fallback simulation only when live hardware is not connected.
+ * Never toggles light or blinks outside threat light on its own.
  */
 function ensureSimulationRunning() {
   if (simulationInterval || !isSimulationRunning) return;
 
   simulationInterval = setInterval(() => {
-    if (!isSimulationRunning) return;
+    if (!isSimulationRunning || isHardwareLive()) return;
 
     const now = new Date();
     const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
 
-    // Update devices slightly
-    currentDevices = currentDevices.map(device => {
-      let nextValue = device.value;
-      if (device.type === 'temperature') {
-        const delta = (Math.random() - 0.48) * 0.3;
-        nextValue = Number((Math.max(19, Math.min(32, device.value + delta))).toFixed(1));
-      } else if (device.type === 'esp_node') {
-        const delta = (Math.random() - 0.5) * 0.4;
-        nextValue = Number((Math.max(95, Math.min(100, device.value + delta))).toFixed(1));
-      } else if (device.type === 'ir') {
-        // IR state is 0 normally, occasionally 1
-        nextValue = Math.random() < 0.1 ? 1 : 0;
+    currentDevices = currentDevices.map((device) => {
+      if (device.type === 'light' || device.type === 'threat_light') {
+        return device;
       }
 
-      const updatedHistory = [...device.history.slice(1), { time: timeStr.slice(0, 5), value: nextValue }];
+      let nextValue = device.value;
+      let nextBeamTripped = device.beamTripped;
+
+      if (device.type === 'temperature') {
+        const delta = (Math.random() - 0.48) * 0.25;
+        nextValue = Number(Math.max(20, Math.min(32, device.value + delta)).toFixed(1));
+      } else if (device.type === 'ir') {
+        const trippedNow = Math.random() < 0.12;
+        if (trippedNow && !device.beamTripped) {
+          nextValue = device.value + 1;
+        }
+        nextBeamTripped = trippedNow;
+      }
+
+      const updatedHistory = [...device.history.slice(-19), { time: timeStr.slice(0, 5), value: nextValue }];
 
       return {
         ...device,
         value: nextValue,
+        beamTripped: nextBeamTripped,
         history: updatedHistory,
-        lastSeen: 'Just now',
+        lastSeen: 'Simulated',
       };
     });
 
     notifyDevices();
-
-    // 15% probability of generating a new routine telemetry or anomaly alert
-    if (Math.random() < 0.15) {
-      const isAttack = Math.random() < 0.3; // 30% of incoming events are malicious payloads
-      const targetDevice = currentDevices[Math.floor(Math.random() * currentDevices.length)];
-
-      const cleanReasons = [
-        'Routine JSON payload passed AST syntax check & byte bounds',
-        'Valid MQTT telemetry publish on authorized topic',
-        'TLS 1.3 handshake re-negotiation successful',
-        'Keep-alive telemetry frame authenticated with device token',
-      ];
-
-      const attackReasons = [
-        'Buffer overflow signature detected in ESP8266 MQTT buffer',
-        'Rapid frequency IR trip spoofing pattern (>40Hz anomaly)',
-        'Out-of-band firmware OTA flash request rejected by FALCRON AI',
-        'Temperature payload injected with hex escape characters',
-        'Unregistered client ID attempting broker subscription brute-force',
-      ];
-
-      const hashChars = '0123456789abcdef';
-      let genHash = '0x';
-      for (let i = 0; i < 64; i++) {
-        genHash += hashChars[Math.floor(Math.random() * hashChars.length)];
-      }
-
-      const newAlert: ThreatAlert = {
-        id: `alert-${Date.now()}`,
-        timestamp: timeStr,
-        deviceId: targetDevice.id,
-        deviceName: targetDevice.name,
-        verdict: isAttack ? 'Malicious' : 'Clean',
-        severity: isAttack ? (Math.random() > 0.5 ? 'critical' : 'high') : 'low',
-        reason: isAttack 
-          ? attackReasons[Math.floor(Math.random() * attackReasons.length)]
-          : cleanReasons[Math.floor(Math.random() * cleanReasons.length)],
-        payloadSnippet: isAttack
-          ? `0x${Math.floor(Math.random() * 0xffffff).toString(16)}...[EXPLOIT_VECTOR]`
-          : `{"dev":"${targetDevice.id}","val":${targetDevice.value},"ack":true}`,
-        hash: genHash,
-        anomalyScore: isAttack ? Number((0.85 + Math.random() * 0.14).toFixed(2)) : Number((Math.random() * 0.05).toFixed(2)),
-      };
-
-      if (isAttack) {
-        currentDevices = currentDevices.map(d => (d.id === targetDevice.id ? { ...d, status: 'alert' } : d));
-        notifyDevices();
-        setTimeout(() => {
-          currentDevices = currentDevices.map(d => (d.id === targetDevice.id ? { ...d, status: 'normal' } : d));
-          notifyDevices();
-        }, 8000);
-      }
-
-      currentAlerts = [newAlert, ...currentAlerts.slice(0, 39)];
-      notifyAlerts();
-    }
   }, 3500);
 }

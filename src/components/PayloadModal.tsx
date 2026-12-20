@@ -31,16 +31,16 @@ export const PayloadModal: React.FC<PayloadModalProps> = ({
   const attackPresets = [
     {
       label: 'MQTT Buffer Overflow',
-      deviceType: 'esp_node',
+      deviceType: 'threat_light',
       payload: '\\x90\\x90\\x90\\x90\\x31\\xc0\\x50\\x68\\x2f\\x2f\\x73\\x68\\x68\\x2f\\x62\\x69\\x6e\\x89\\xe3\\x50\\x53\\x89\\xe1\\xb0\\x0b\\xcd\\x80',
       reason: 'Shellcode NOP sled & execve exploit injected into MQTT header',
       malicious: true,
     },
     {
-      label: 'IR Beam Impairment / Blind',
+      label: 'IR People Counter Spoof',
       deviceType: 'ir',
       payload: 'INTRUDER_OVERRIDE_PIN=13;VOLTAGE_PULSE=HIGH;SIG_MASK=0xFF',
-      reason: 'Sustained artificial high impedance override attempt on optical sensor',
+      reason: 'Sustained artificial high impedance override attempt on IR counter',
       malicious: true,
     },
     {
@@ -53,7 +53,7 @@ export const PayloadModal: React.FC<PayloadModalProps> = ({
     {
       label: 'Valid Calibration Telemetry',
       deviceType: 'temperature',
-      payload: '{"temp": 23.45, "vcc": 3.31, "humidity": 45.2, "seq": 59124}',
+      payload: '{"temp": 24.1, "vcc": 3.31, "peopleCount": 3, "seq": 59124}',
       reason: 'Payload conforms to schema definition; CRC32 signature verified',
       malicious: false,
     },
