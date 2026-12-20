@@ -282,17 +282,18 @@ export async function verifySession(): Promise<AuthSession | null> {
       const { profile } = await fetchSupabaseProfile(userData.user.id, sbSession.access_token);
 
       // Never trust user_metadata.role — strictly verify role from protected profiles table
-      if (!profile || (profile.role !== 'admin' && profile.role !== 'operator')) {
+      if (profile?.role === 'revoked') {
         await supabase.auth.signOut();
         clearStoredSession();
         return null;
       }
 
       const username =
-        profile.username ||
+        profile?.username ||
+        (userData.user.user_metadata?.full_name as string | undefined) ||
         userData.user.email?.split('@')[0] ||
         'operator';
-      const role: 'admin' | 'operator' = profile.role === 'admin' ? 'admin' : 'operator';
+      const role: 'admin' | 'operator' = profile?.role === 'admin' ? 'admin' : 'operator';
 
       const verified: AuthSession = {
         user: { username, role },
@@ -739,6 +740,34 @@ export function validateStrongPassword(password: string): string | null {
 }
 
 /**
+ * Start Google OAuth sign-in via Supabase Auth.
+ */
+export async function signInWithGoogle(): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      ok: false,
+      error: 'Google sign-in requires Supabase Auth (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY).',
+    };
+  }
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Could not start Google sign-in.',
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
  * Hardened Self-Registration:
  *  - Runs WAF + email allowlist + strong password checks
  *  - Forces initial role = 'pending' (no privilege escalation possible)
@@ -807,6 +836,7 @@ export async function registerAccount(
       email,
       password,
       options: {
+        emailRedirectTo: window.location.origin,
         data: { username: handle },
       },
     });
@@ -824,12 +854,17 @@ export async function registerAccount(
       clearStoredSession();
     }
 
+    const existingUser = data.user?.identities?.length === 0;
+    const needsEmailConfirm = Boolean(data.user && !data.user.email_confirmed_at && !existingUser);
+
     void logSupabaseAudit(handle, 'REGISTER_SUCCESS', `New operator registered (${email})`);
     return {
       ok: true,
-      pendingApproval: false,
-      message: data.user?.identities?.length === 0
+      pendingApproval: needsEmailConfirm,
+      message: existingUser
         ? 'An account with this email already exists.'
+        : needsEmailConfirm
+        ? 'Account created! Please check your email (Gmail) and click the confirmation link before signing in.'
         : 'Account created! You can now sign in.',
     };
   }

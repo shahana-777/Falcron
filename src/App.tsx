@@ -21,7 +21,11 @@ import {
 export default function App() {
   const [activeSection, setActiveSection] = useState<string>('overview');
   const [session, setSession] = useState<AuthSession | null>(() => getStoredSession());
-  const [isVerifyingSession, setIsVerifyingSession] = useState<boolean>(() => Boolean(getStoredSession()));
+  const [isVerifyingSession, setIsVerifyingSession] = useState<boolean>(() =>
+    Boolean(getStoredSession()) ||
+    window.location.hash.includes('access_token=') ||
+    window.location.search.includes('code=')
+  );
 
   // Verify existing session token against FastAPI gateway on mount
   useEffect(() => {
